@@ -70,21 +70,21 @@ echo ""
 echo "[vouchers] Generating 10 starter vouchers (1 Day — 10 Mbps, ৳30)…"
 mkdir -p /etc/hotspot /tmp/ndslog
 touch /etc/hotspot/vouchers.txt
+# No 'od' on BusyBox routers — the old od-based generator made every
+# code SL-2222-2222 and looped forever on the duplicate. tr is BusyBox
+# built-in and works: pull 8 chars from the allowed alphabet directly.
 _i=0
 while [ "$_i" -lt 10 ]; do
-  _c=""
-  while [ ${#_c} -lt 8 ]; do
-    _b=$(head -c 1 /dev/urandom | od -An -tu1 | tr -d ' \n')
-    _a="23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-    _p=$(( (_b % 32) + 1 ))
-    _c="${_c}$(printf '%s' "$_a" | cut -c "$_p")"
-  done
+  _c=$(tr -cd '23456789ABCDEFGHJKLMNPQRSTUVWXYZ' < /dev/urandom | head -c 8)
+  [ ${#_c} -lt 8 ] && continue
   _code="SL-$(printf '%s' "$_c" | cut -c1-4)-$(printf '%s' "$_c" | cut -c5-8)"
   grep -q "^$_code," /etc/hotspot/vouchers.txt 2>/dev/null && continue
   printf '%s,10240,5120,0,86400,0\n' "$_code" >> /etc/hotspot/vouchers.txt
   echo "  $_code"
   _i=$((_i+1))
 done
+# Remove any broken SL-2222-2222 row the old generator left behind.
+sed -i '/^SL-2222-2222,/d' /etc/hotspot/vouchers.txt 2>/dev/null || true
 cp /etc/hotspot/vouchers.txt /tmp/ndslog/vouchers.txt 2>/dev/null || true
 /etc/init.d/hotspotd restart 2>/dev/null || true
 

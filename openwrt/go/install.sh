@@ -74,7 +74,9 @@ echo "ALL CHECKS PASSED — proceeding with install."
 if [ "${CHECK_ONLY:-0}" = "1" ]; then echo "CHECK_ONLY=1 — checks only, exiting."; exit 0; fi
 
 # 1. LAN auto-detect — 192.168.1.1 is the ROUTER, never backend, never hotspot gw
-LAN_IP=$(uci get network.lan.ipaddr 2>/dev/null || true)
+# ImmortalWrt returns "192.168.1.1/24" — strip the /24, else the Admin URL
+# and the hotspotd listen address become "192.168.1.1/24:8081" (invalid).
+LAN_IP=$(uci get network.lan.ipaddr 2>/dev/null | cut -d/ -f1 || true)
 [ -z "$LAN_IP" ] && LAN_IP=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -1)
 [ -z "$LAN_IP" ] && { echo "ERROR: cannot detect LAN IP. Stopping, will not guess."; exit 1; }
 LAN_BASE=$(printf '%s' "$LAN_IP" | cut -d. -f1-3)
@@ -144,7 +146,7 @@ uci set firewall.@rule[-1].target='REJECT'
 uci add firewall rule
 uci set firewall.@rule[-1].name='Allow-hotspot-FAS-DNS'
 uci set firewall.@rule[-1].src='hotspot'
-uci set firewall.@rule[-1].dest_port='53 67 68 2050 $FAS_PORT'
+uci set firewall.@rule[-1].dest_port="53 67 68 2050 $FAS_PORT"
 uci set firewall.@rule[-1].proto='tcp udp'
 uci set firewall.@rule[-1].target='ACCEPT'
 uci commit network; uci commit dhcp; uci commit firewall
