@@ -46,7 +46,10 @@ check_msg "RAM total >= 128 MB" "$([ "$_MEM_TOTAL" -ge 131072 ] && echo ok || ec
 # 32 MB was too strict for a live router (Tailscale etc. already running).
 check_msg "RAM free >= 16 MB" "$([ "$_MEM_AVAIL" -ge 16384 ] && echo ok || echo fail)" "$((_MEM_AVAIL/1024)) MB free"
 _FLASH_FREE=$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}'); [ -z "$_FLASH_FREE" ] && _FLASH_FREE=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
-check_msg "Flash free >= 20 MB" "$([ "${_FLASH_FREE:-0}" -ge 20480 ] && echo ok || echo fail)" "$((_FLASH_FREE/1024)) MB free"
+# 10 MB is enough: hotspotd is 5.2 MB + config <1 MB, and all packages
+# are already installed by client-install.sh BEFORE this preflight runs.
+# 20 MB was too strict — a live router with 251 packages sits at 18 MB.
+check_msg "Flash free >= 10 MB" "$([ "${_FLASH_FREE:-0}" -ge 10240 ] && echo ok || echo fail)" "$((_FLASH_FREE/1024)) MB free"
 _TMP_FREE=$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4}')
 check_msg "RAM disk /tmp free >= 10 MB" "$([ "${_TMP_FREE:-0}" -ge 10240 ] && echo ok || echo fail)" "$((_TMP_FREE/1024)) MB free"
 for _t in uci ip wget; do check "tool: $_t" command -v "$_t"; done

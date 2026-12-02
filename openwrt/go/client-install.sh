@@ -50,8 +50,10 @@ fi
 echo "[packages] Done. opennds installed; WG/redsocks installed if available."
 echo "  (If WG/redsocks failed, Traffic profiles still work — they fall back to Direct.)"
 
-# --- 1b. Free cached RAM first (live routers often show low "free" RAM) ---
+# --- 1b. Free cached RAM + package cache first (live routers are tight) ---
 sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+rm -rf /var/cache/apk/* /tmp/*.apk 2>/dev/null || true
+apk cache clean 2>/dev/null || true
 echo "[ram] Freed caches. Free RAM now: $(awk '/MemAvailable/{print $2/1024 " MB"}' /proc/meminfo 2>/dev/null)"
 
 # --- 2. Preflight first (install.sh does it again, but show it early) ---
