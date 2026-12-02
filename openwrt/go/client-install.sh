@@ -37,18 +37,22 @@ if command -v apk >/dev/null 2>&1; then
   apk update || true
   # opennds = must-have. Others = optional (install best-effort).
   apk add opennds || { echo "ERROR: opennds install failed — check internet."; exit 1; }
-  apk add wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip 2>/dev/null || true
+  apk add wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip file 2>/dev/null || true
 elif command -v opkg >/dev/null 2>&1; then
   PKG="opkg"; echo "[packages] Using opkg (OpenWrt 24.10 and older)"
   opkg update || true
   opkg install opennds || { echo "ERROR: opennds install failed — check internet."; exit 1; }
-  opkg install wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip 2>/dev/null || true
+  opkg install wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip file 2>/dev/null || true
 else
   echo "ERROR: no apk / opkg found — this is not OpenWrt."
   exit 1
 fi
 echo "[packages] Done. opennds installed; WG/redsocks installed if available."
 echo "  (If WG/redsocks failed, Traffic profiles still work — they fall back to Direct.)"
+
+# --- 1b. Free cached RAM first (live routers often show low "free" RAM) ---
+sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+echo "[ram] Freed caches. Free RAM now: $(awk '/MemAvailable/{print $2/1024 " MB"}' /proc/meminfo 2>/dev/null)"
 
 # --- 2. Preflight first (install.sh does it again, but show it early) ---
 echo ""

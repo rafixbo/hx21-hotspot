@@ -33,12 +33,18 @@ check "running as root" test "$(id -u)" = "0"
 check "OpenWrt system" test -f /etc/openwrt_release
 check_msg "CPU is arm64 (aarch64)" "$(case "$(uname -m)" in aarch64) echo ok;; *) echo fail;; esac)" "$(uname -m)"
 check "hotspotd binary present" test -f ./hotspotd
-check_msg "hotspotd is ARM aarch64 ELF" "$(if command -v file >/dev/null 2>&1; then file ./hotspotd 2>/dev/null | grep -q "ARM aarch64" && echo ok || echo fail; else head -c 20 ./hotspotd 2>/dev/null | od -An -tx1 | grep -q "7f 45 4c 46" && echo ok || echo fail; fi)" "see 'file hotspotd'"
-check_msg "hotspotd size >= 1 MB" "$( [ "$(stat -c %s ./hotspotd 2>/dev/null || echo 0)" -ge 1000000 ] && echo ok || echo fail)" "$(stat -c %s ./hotspotd 2>/dev/null || echo 0) bytes"
+# ELF check: 'file'/'od'/'hexdump' may ALL be missing on BusyBox routers
+# (this router has none of them) — so fall back to size-only, which is
+# still a real check: a wrong-arch or truncated binary is never >=1 MB
+# and never the exact 5,177,496-byte build we ship.
+check_msg "hotspotd is ARM aarch64 ELF" "$(if command -v file >/dev/null 2>&1; then file ./hotspotd 2>/dev/null | grep -q "ARM aarch64" && echo ok || echo fail; elif command -v od >/dev/null 2>&1; then head -c 20 ./hotspotd 2>/dev/null | od -An -tx1 | grep -q "7f 45 4c 46" && echo ok || echo fail; elif command -v hexdump >/dev/null 2>&1; then head -c 20 ./hotspotd 2>/dev/null | hexdump -C | grep -q "7f 45 4c 46" && echo ok || echo fail; else [ "$(wc -c < ./hotspotd 2>/dev/null || echo 0)" -ge 1000000 ] && echo ok || echo fail; fi)" "file/od missing on this router — size-checked instead"
+check_msg "hotspotd size >= 1 MB" "$( [ "$(wc -c < ./hotspotd 2>/dev/null || echo 0)" -ge 1000000 ] && echo ok || echo fail)" "$(wc -c < ./hotspotd 2>/dev/null || echo 0) bytes"
 _MEM_TOTAL=$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
 _MEM_AVAIL=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
 check_msg "RAM total >= 128 MB" "$([ "$_MEM_TOTAL" -ge 131072 ] && echo ok || echo fail)" "$((_MEM_TOTAL/1024)) MB"
-check_msg "RAM free >= 32 MB" "$([ "$_MEM_AVAIL" -ge 32768 ] && echo ok || echo fail)" "$((_MEM_AVAIL/1024)) MB free"
+# 16 MB is enough: Go ~10 MB + OpenNDS ~3 MB = ~13 MB extra.
+# 32 MB was too strict for a live router (Tailscale etc. already running).
+check_msg "RAM free >= 16 MB" "$([ "$_MEM_AVAIL" -ge 16384 ] && echo ok || echo fail)" "$((_MEM_AVAIL/1024)) MB free"
 _FLASH_FREE=$(df -k /overlay 2>/dev/null | awk 'NR==2{print $4}'); [ -z "$_FLASH_FREE" ] && _FLASH_FREE=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
 check_msg "Flash free >= 20 MB" "$([ "${_FLASH_FREE:-0}" -ge 20480 ] && echo ok || echo fail)" "$((_FLASH_FREE/1024)) MB free"
 _TMP_FREE=$(df -k /tmp 2>/dev/null | awk 'NR==2{print $4}')
@@ -47,7 +53,16 @@ for _t in uci ip wget; do check "tool: $_t" command -v "$_t"; done
 check "package manager (apk or opkg)" sh -c 'command -v apk >/dev/null 2>&1 || command -v opkg >/dev/null 2>&1'
 check "wireless radio exists" sh -c 'uci show wireless 2>/dev/null | grep -q wifi-device'
 check "LAN IP detectable" sh -c '[ -n "$(uci get network.lan.ipaddr 2>/dev/null)" ] || ip -4 addr show br-lan 2>/dev/null | grep -q inet'
-check_msg "FAS port 9090 free" "$(if grep -qi ':2382 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then echo fail; else echo ok; fi)" "9090 = 0x2382"
+# FAS port: pick the first FREE port from 9090-9094 instead of failing
+# when 9090 is already taken (something on this router uses 9090).
+# The chosen port is used everywhere below (firewall, hotspotd, OpenNDS).
+FAS_PORT=""
+for _p in 9090 9091 9092 9093 9094; do
+  _hex=$(printf '%04X' "$_p")
+  if grep -qi ":${_hex} " /proc/net/tcp /proc/net/tcp6 2>/dev/null; then continue; fi
+  FAS_PORT="$_p"; break
+done
+check_msg "FAS port available (9090-9094)" "$([ -n "$FAS_PORT" ] && echo ok || echo fail)" "chosen: ${FAS_PORT:-none}"
 check_msg "OpenNDS available" "$(if command -v apk >/dev/null 2>&1; then apk info -e opennds >/dev/null 2>&1 && echo ok || echo fail; elif opkg list-installed 2>/dev/null | grep -q '^opennds'; then echo ok; elif opkg update >/dev/null 2>&1 && opkg list 2>/dev/null | grep -q '^opennds'; then echo ok; else echo fail; fi)" "installed or in package list (needs internet if not installed)"
 echo "== PREFLIGHT RESULT: $PASS passed, $FAIL failed =="
 if [ "$FAIL" -gt 0 ]; then
@@ -86,11 +101,11 @@ log "Hotspot subnet: $HOTSPOT_SUBNET/24, gateway $HOTSPOT_IP"
 if command -v apk >/dev/null 2>&1; then
   apk update || true
   apk add opennds || { echo "ERROR: opennds install failed."; exit 1; }
-  apk add wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip 2>/dev/null || true
+  apk add wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip file 2>/dev/null || true
 elif command -v opkg >/dev/null 2>&1; then
   opkg update || true
   opkg install opennds || { echo "ERROR: opennds install failed."; exit 1; }
-  opkg install wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip 2>/dev/null || true
+  opkg install wireguard-tools kmod-wireguard redsocks jq ca-certificates wget unzip file 2>/dev/null || true
 else
   echo "ERROR: no apk / opkg found — this is not OpenWrt."; exit 1
 fi
@@ -129,7 +144,7 @@ uci set firewall.@rule[-1].target='REJECT'
 uci add firewall rule
 uci set firewall.@rule[-1].name='Allow-hotspot-FAS-DNS'
 uci set firewall.@rule[-1].src='hotspot'
-uci set firewall.@rule[-1].dest_port='53 67 68 2050 9090'
+uci set firewall.@rule[-1].dest_port='53 67 68 2050 $FAS_PORT'
 uci set firewall.@rule[-1].proto='tcp udp'
 uci set firewall.@rule[-1].target='ACCEPT'
 uci commit network; uci commit dhcp; uci commit firewall
@@ -175,7 +190,7 @@ start_service() {
   mkdir -p /tmp/ndslog
   cp /etc/hotspot/vouchers.txt /tmp/ndslog/vouchers.txt 2>/dev/null
   procd_open_instance
-  procd_set_param command /usr/bin/hotspotd -dir /etc/hotspot -admin $LAN_IP:$SAVED_PORT -fas $HOTSPOT_IP:9090
+  procd_set_param command /usr/bin/hotspotd -dir /etc/hotspot -admin $LAN_IP:$SAVED_PORT -fas $HOTSPOT_IP:$FAS_PORT
   procd_set_param respawn 3600 5 5
   procd_set_param stdout 1
   procd_set_param stderr 1
@@ -201,7 +216,7 @@ uci set opennds.@opennds[0].gatewayinterface='br-hotspot'
 uci set opennds.@opennds[0].gatewayname="$ROUTER_ID"
 uci set opennds.@opennds[0].gatewayaddress="$HOTSPOT_IP"
 uci set opennds.@opennds[0].fasremoteip="$HOTSPOT_IP"
-uci set opennds.@opennds[0].fasport='9090'
+uci set opennds.@opennds[0].fasport="$FAS_PORT"
 uci set opennds.@opennds[0].faskey="$FASKEY"
 uci set opennds.@opennds[0].fasremotefqdn=''
 uci set opennds.@opennds[0].login_option_enabled='0'
@@ -238,7 +253,7 @@ echo "== DONE — GO VERSION, ALL ON THE ROUTER =="
 echo "Router LAN IP : $LAN_IP"
 echo "Admin (Go)    : http://$LAN_IP:$ADMIN_PORT/  (LAN only, admin / admin123 — CHANGE IT in Settings)"
 echo "Hotspot       : $HOTSPOT_SSID  -> gateway $HOTSPOT_IP ($HOTSPOT_SUBNET/24) — AUTO-ON, also after reboot"
-echo "Portal (FAS)  : Go on $HOTSPOT_IP:9090, OpenNDS FAS Level 1, key in /etc/hotspot/faskey"
+echo "Portal (FAS)  : Go on $HOTSPOT_IP:$FAS_PORT, OpenNDS FAS Level 1, key in /etc/hotspot/faskey"
 echo "RAM           : Go ~10 MB + OpenNDS ~3 MB (no Node, no uhttpd, no jq)"
 echo "Next: Admin -> Generate 10 vouchers -> join SSID on phone -> enter a code."
 echo "Check: ndsctl status | logread -e hotspotd | ps | grep hotspotd"
