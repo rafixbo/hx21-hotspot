@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hotspot Admin</title>
+<style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#f6f6f8;color:#222}
+header{background:#D9345E;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
+main{max-width:980px;margin:0 auto;padding:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+.card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.card b{font-size:26px;display:block}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0} .tabs button{padding:9px 14px;border:1px solid #ddd;background:#fff;border-radius:20px;cursor:pointer}
+.tabs button.on{background:#D9345E;color:#fff;border-color:#D9345E}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}
+td,th{padding:9px 10px;border-bottom:1px solid #eee;text-align:left;font-size:14px;word-break:break-all}
+input,select{padding:10px;border:2px solid #ddd;border-radius:10px;font-size:15px}
+button{padding:10px 14px;background:#D9345E;color:#fff;border:0;border-radius:10px;cursor:pointer;font-size:14px}
+button.ghost{background:#fff;color:#D9345E;border:2px solid #D9345E}
+#login{max-width:360px;margin:80px auto;background:#fff;padding:24px;border-radius:16px;box-shadow:0 4px 20px rgba(0,0,0,.1)}
+#login input{width:100%;margin:6px 0} #login button{width:100%}
+.badge{padding:3px 8px;border-radius:20px;font-size:12px;background:#eee}
+.badge.active{background:#d4f5d4}.badge.unused{background:#e3ecff}.badge.expired{background:#fdd}
+@media print{ header,.tabs,.cards,#genbar{display:none!important} }
+</style></head><body>
+<header><b>📶 Hotspot Admin</b><span id="biz"></span><button class="ghost" style="background:#fff" onclick="logout()">Logout</button></header>
+<div id="login"><h2>Admin Login</h2><input id="u" placeholder="Username"><input id="p" type="password" placeholder="Password"><button onclick="doLogin()">Login</button><p id="lerr" style="color:#c00"></p></div>
+<main id="app" style="display:none">
+  <div class="cards" id="stats"></div>
+  <div class="tabs">
+    <button class="on" onclick="tab('vouchers',this)">🎟️ Vouchers</button>
+    <button onclick="tab('live',this)">🟢 Live Users</button>
+    <button onclick="tab('payments',this)">💰 Earnings / Payments</button>
+    <button onclick="tab('routers',this)">📡 Routers</button>
+  </div>
+  <div id="genbar" style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap">
+    <select id="plan"></select><input id="qty" type="number" value="10" min="1" max="200" style="width:90px"><button onclick="gen()">+ Generate</button><button class="ghost" onclick="window.print()">🖨️ Print</button>
+  </div>
+  <div id="content"></div>
+</main>
+<script>
+let TOKEN=localStorage.getItem('hx_token')||'';
+let CUR='vouchers';
+function api(p,opt={}){opt.headers={...(opt.headers||{}),'Content-Type':'application/json',...(TOKEN?{Authorization:'Bearer '+TOKEN}:{})};return fetch(p,opt).then(async r=>{if(r.status===401){logout();throw new Error('login needed')}return r.json()});}
+async function doLogin(){const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:document.getElementById('u').value,pass:document.getElementById('p').value})});const j=await r.json();if(j.ok){TOKEN=j.token;localStorage.setItem('hx_token',TOKEN);showApp();}else document.getElementById('lerr').textContent='Wrong login.';}
+function logout(){TOKEN='';localStorage.removeItem('hx_token');document.getElementById('login').style.display='block';document.getElementById('app').style.display='none';}
+async function showApp(){document.getElementById('login').style.display='none';document.getElementById('app').style.display='block';
+  const s=await api('/api/admin/stats'); document.getElementById('biz').textContent=s.business||'';
+  document.getElementById('stats').innerHTML=`<div class="card">Vouchers<b>${s.vouchersTotal}</b><small>${s.vouchersActive} active · ${s.vouchersUnused} unused</small></div><div class="card">Routers<b>${s.routersOnline}/${s.routersTotal}</b><small>online</small></div><div class="card">Today<b>৳${s.earningsToday}</b><small>earnings</small></div><div class="card">Total<b>৳${s.earningsTotal}</b><small>earnings</small></div>`;
+  const sel=document.getElementById('plan'); sel.innerHTML=''; Object.entries(s.plans).forEach(([id,p])=>{const o=document.createElement('option');o.value=id;o.textContent=`${p.label} — ৳${p.price}`;sel.appendChild(o);});
+  load();}
+function tab(name,btn){CUR=name;document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('on'));btn.classList.add('on');document.getElementById('genbar').style.display=name==='vouchers'?'flex':'none';load();}
+async function load(){
+  const el=document.getElementById('content');
+  if(CUR==='vouchers'){const j=await api('/api/admin/vouchers');
+    el.innerHTML=`<table><tr><th>Code</th><th>Plan</th><th>Price</th><th>Status</th><th>First used</th><th>Expires</th><th></th></tr>${j.vouchers.map(v=>`<tr><td><b>${v.code}</b></td><td>${v.planLabel}</td><td>৳${v.price}</td><td><span class="badge ${v.status}">${v.status}</span></td><td>${v.firstUsedAt?new Date(v.firstUsedAt).toLocaleString():''}</td><td>${v.expiresAt?new Date(v.expiresAt).toLocaleString():''}</td><td>${v.status!=='expired'?`<button onclick="disableV('${v.code}')">Disable</button>`:''}</td></tr>`).join('')}</table>`;}
+  if(CUR==='live'){const j=await api('/api/admin/live');
+    el.innerHTML=j.sessions.length?`<table><tr><th>MAC</th><th>IP</th><th>Voucher</th><th>Router</th><th>Since</th><th>Down / Up</th></tr>${j.sessions.map(s=>`<tr><td>${s.mac}</td><td>${s.ip}</td><td>${s.voucherCode}</td><td>${s.routerId}</td><td>${new Date(s.startedAt).toLocaleTimeString()}</td><td>${(s.downBytes/1048576).toFixed(1)} / ${(s.upBytes/1048576).toFixed(1)} MB</td></tr>`).join('')}</table>`:'<p>No live users right now.</p>';}
+  if(CUR==='payments'){const j=await api('/api/admin/payments');
+    el.innerHTML=`<table><tr><th>TrxID</th><th>Method</th><th>Amount</th><th>Plan</th><th>Phone</th><th>Status</th><th>Voucher</th><th></th></tr>${j.payments.map(p=>`<tr><td>${p.trxid}</td><td>${p.method}</td><td>৳${p.amount}</td><td>${p.plan}</td><td>${p.phone||''}</td><td><span class="badge">${p.status}</span></td><td>${p.voucherCode||''}</td><td>${p.status==='pending'?`<button onclick="payAct('${p.id}','approve')">✅ Approve</button> <button class="ghost" onclick="payAct('${p.id}','reject')">Reject</button>`:''}</td></tr>`).join('')}</table><p><small>Approve → a voucher is auto-generated and linked to the payment. Tell the code to the customer.</small></p>`;}
+  if(CUR==='routers'){const j=await api('/api/admin/routers');
+    el.innerHTML=`<table><tr><th>Router</th><th>Online</th><th>Clients</th><th>Last seen</th><th>Version</th><th></th></tr>${j.routers.map(r=>`<tr><td>${r.id}</td><td>${r.online?'🟢':'🔴'}</td><td>${r.clients||0}</td><td>${new Date(r.lastSeen).toLocaleString()}</td><td>${r.version||''}</td><td><button onclick="routerAct('${r.id}','reboot')">Reboot</button> <button class="ghost" onclick="routerAct('${r.id}','backup')">Backup</button></td></tr>`).join('')}</table><p><small>Reboot / Backup is queued — the router picks it up on its next heartbeat (within 60s).</small></p>`;}
+}
+async function gen(){const j=await api('/api/admin/vouchers/generate',{method:'POST',body:JSON.stringify({plan:document.getElementById('plan').value,qty:+document.getElementById('qty').value})});alert(j.ok?`Generated ${j.vouchers.length} vouchers:\n`+j.vouchers.map(v=>v.code).join('\n'):'Failed');load();}
+async function disableV(c){if(confirm('Disable '+c+'?')){await api('/api/admin/vouchers/'+encodeURIComponent(c)+'/disable',{method:'POST'});load();}}
+async function payAct(id,a){const j=await api(`/api/admin/payments/${id}/${a}`,{method:'POST'});alert(j.ok?(j.voucherCode?`Approved — voucher: ${j.voucherCode}`:'Done'):'Failed');load();}
+async function routerAct(id,a){await api(`/api/admin/routers/${encodeURIComponent(id)}/${a}`,{method:'POST'});alert(a+' queued for '+id);load();}
+if(TOKEN) showApp();
+setInterval(()=>{if(TOKEN && CUR==='live') load();},30000);
+</script></body></html>

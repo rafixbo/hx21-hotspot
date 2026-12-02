@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WiFi Hotspot — Voucher Login</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:linear-gradient(180deg,#fff1f3,#fff);margin:0;color:#222}
+.card{max-width:440px;margin:24px auto;background:#fff;border-radius:20px;padding:24px;box-shadow:0 8px 30px rgba(217,52,94,.15)}
+h1{color:#D9345E;margin:0 0 4px;font-size:24px} .sub{color:#666;margin:0 0 16px}
+input,select{width:100%;padding:13px;margin:6px 0;border:2px solid #eee;border-radius:12px;font-size:16px}
+input.voucher{letter-spacing:2px;text-transform:uppercase;font-size:19px;text-align:center}
+button{width:100%;padding:14px;margin-top:10px;background:#D9345E;color:#fff;border:0;border-radius:12px;font-size:17px;font-weight:700;cursor:pointer}
+button.ghost{background:#fff;color:#D9345E;border:2px solid #D9345E}
+.msg{padding:12px;border-radius:10px;margin:10px 0;display:none}
+.msg.err{display:block;background:#fde8e8;color:#a00}.msg.ok{display:block;background:#e6f7e6;color:#0a6b0a}
+.tabs{display:flex;gap:8px;margin:16px 0}.tabs button{flex:1;padding:10px;margin:0;background:#f5f5f5;color:#333;font-size:15px}
+.tabs button.on{background:#D9345E;color:#fff}
+.plan{display:flex;justify-content:space-between;padding:10px;border:1px solid #eee;border-radius:10px;margin:6px 0}
+small{color:#888} .paybox{background:#fff8e1;padding:12px;border-radius:12px;margin:10px 0;font-size:15px}
+</style></head><body>
+<div class="card">
+  <h1>📶 <span id="biz">WiFi Hotspot</span></h1>
+  <p class="sub">ভাউচার দিয়ে ইন্টারনেট চালু করুন — Connect with a voucher code</p>
+  <div id="nofas" class="msg err">⚠️ This page only works when you join the hotspot Wi-Fi first.<br>হটস্পট Wi-Fi-তে কানেক্ট করে আবার চেষ্টা করুন।</div>
+  <div class="tabs"><button id="tabV" class="on" onclick="showTab('v')">🎟️ Voucher</button><button id="tabB" onclick="showTab('b')">💳 Buy / কিনুন</button></div>
+
+  <div id="paneV">
+    <input id="code" class="voucher" placeholder="SL-XXXX-XXXX" maxlength="13" autocomplete="off">
+    <button onclick="login()">Connect — কানেক্ট করুন</button>
+    <div id="msg" class="msg"></div>
+    <small>1 voucher = 1 device. Code is locked to the first device that uses it.<br>১টি ভাউচার = ১টি ডিভাইস।</small>
+  </div>
+
+  <div id="paneB" style="display:none">
+    <div id="plans"></div>
+    <select id="plan"></select>
+    <select id="method"><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="cash">Cash / নগদ (দোকানে)</option></select>
+    <div class="paybox" id="payinfo"></div>
+    <input id="trxid" placeholder="TrxID (bKash/Nagad) — যেমন: 9HX7K2L..." autocomplete="off">
+    <input id="phone" placeholder="Your mobile number" autocomplete="off">
+    <button onclick="order()">Submit payment — জমা দিন</button>
+    <div id="msg2" class="msg"></div>
+    <small>Pay first, then enter the TrxID. We verify it and issue your voucher.<br>আগে পেমেন্ট করুন, তারপর TrxID দিন।</small>
+  </div>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const fas = q.get('fas') || '';
+document.getElementById('nofas').style.display = fas ? 'none' : 'block';
+const REASONS = {not_found:'❌ ভাউচার পাওয়া যায়নি — Voucher not found.',expired:'⏰ ভাউচারের মেয়াদ শেষ — Voucher expired.',invalid_format:'❌ ভুল ফরম্যাট — Check the code and try again.',already_used_other_device:'🔒 এই ভাউচার অন্য ডিভাইসে ব্যবহার হয়েছে — Already used on another device.',too_many_attempts:'⏳ অনেকবার চেষ্টা হয়েছে — Too many attempts, wait 10 minutes.',bad_fas:'⚠️ হটস্পট Wi-Fi-তে কানেক্ট করে আবার চেষ্টা করুন.'};
+let CONFIG=null;
+fetch('/api/config').then(r=>r.json()).then(c=>{CONFIG=c;
+  document.getElementById('biz').textContent=c.business||'WiFi Hotspot';
+  const sel=document.getElementById('plan'); const list=document.getElementById('plans');
+  Object.entries(c.plans||{}).forEach(([id,p])=>{const o=document.createElement('option');o.value=id;o.textContent=`${p.label} — ৳${p.price}`;sel.appendChild(o);
+    const d=document.createElement('div');d.className='plan';d.innerHTML=`<span>${p.label}</span><b>৳${p.price}</b>`;list.appendChild(d);});
+  updatePay();
+});
+function updatePay(){ if(!CONFIG) return; const m=document.getElementById('method').value;
+  document.getElementById('payinfo').innerHTML = m==='cash' ? 'Cash: দোকানে গিয়ে টাকা দিন, ভাউচার নিন।' :
+    `${m==='bkash'?'bKash':'Nagad'}: <b>${m==='bkash'?CONFIG.bkash:CONFIG.nagad}</b> — Send Money করুন, তারপর TrxID দিন।`; }
+document.getElementById('method').addEventListener('change',updatePay);
+function showTab(t){ document.getElementById('paneV').style.display=t==='v'?'block':'none';
+  document.getElementById('paneB').style.display=t==='b'?'block':'none';
+  document.getElementById('tabV').className=t==='v'?'on':''; document.getElementById('tabB').className=t==='b'?'on':''; }
+function show(el,txt,ok){ el.className='msg '+(ok?'ok':'err'); el.textContent=txt; }
+async function login(){
+  const code=document.getElementById('code').value.trim();
+  const m=document.getElementById('msg');
+  if(!fas){ show(m,REASONS.bad_fas); return; }
+  if(!code){ show(m,'ভাউচার কোড দিন — Enter your voucher code.'); return; }
+  show(m,'Connecting…',true);
+  try{ const r=await fetch('/portal/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fas,voucher:code})});
+    const j=await r.json();
+    if(j.ok){ show(m,'✅ Connected! Redirecting…',true); location.href=j.authUrl; }
+    else show(m, REASONS[j.reason]||('Error: '+j.reason));
+  }catch(e){ show(m,'Network error — আবার চেষ্টা করুন।'); }
+}
+async function order(){
+  const m=document.getElementById('msg2');
+  const body={plan:document.getElementById('plan').value,method:document.getElementById('method').value,trxid:document.getElementById('trxid').value.trim(),phone:document.getElementById('phone').value.trim()};
+  if(!body.trxid && body.method!=='cash'){ show(m,'TrxID দিন — Enter your bKash/Nagad TrxID.'); return; }
+  if(body.method==='cash') body.trxid='CASH-'+Date.now().toString().slice(-6);
+  try{ const r=await fetch('/api/payments/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json();
+    if(j.ok) show(m,'✅ জমা হয়েছে! ভেরিফাই হলে ভাউচার পাবেন — Submitted, pending verification.',true);
+    else show(m,'Error: '+(j.error||'failed'));
+  }catch(e){ show(m,'Network error — আবার চেষ্টা করুন।'); }
+}
+document.getElementById('code').addEventListener('keydown',e=>{if(e.key==='Enter')login();});
+</script></body></html>
